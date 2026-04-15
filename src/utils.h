@@ -196,13 +196,15 @@ std::tuple<std::vector<Scalar>, std::vector<size_t>, std::vector<bool>> extract_
  * - A vector of booleans indicating if each spatial edge is __simple__.
  * - A vector of [-1, 0, 1] indicating the cyclic shift direction (for cyclic domain and simple edge
  * only)
+ * - A vector of booleans indicating if each contour segment bridges the periodic time boundary
  */
 std::tuple<
     std::vector<Index>,
     std::vector<SignedIndex>,
     std::vector<Index>,
     std::vector<bool>,
-    std::vector<int8_t>>
+    std::vector<int8_t>,
+    std::vector<bool>>
 extract_contour_segments(
     const std::vector<Scalar>& contour_times,
     const std::vector<size_t>& contour_time_indices,

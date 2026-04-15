@@ -109,11 +109,13 @@ public:
      *
      * @param v0 Index of the first vertex
      * @param v1 Index of the second vertex
+     * @param is_bridging True if this segment bridges the periodic time boundary (t=1 ↔ t=0)
      */
-    void add_segment(Index v0, Index v1)
+    void add_segment(Index v0, Index v1, bool is_bridging = false)
     {
         m_segments.push_back(v0);
         m_segments.push_back(v1);
+        m_segment_is_bridging.push_back(is_bridging);
     }
 
     /**
@@ -139,21 +141,15 @@ public:
     size_t get_num_segments() const { return m_segments.size() / 2; }
 
     /**
-     * @brief Adds a new cycle to the contour
+     * @brief Checks if a segment bridges the periodic time boundary (t=1 ↔ t=0)
      *
-     * A cycle is a closed loop of segments. Each segment in the cycle can be oriented
-     * either in its original direction or reversed.
-     *
-     * @param cycle Span of segment signed indices that form the cycle
-     * @param is_regular True if the cycle is regular, false otherwise
+     * @param segid The index of the segment
+     * @return bool True if the segment is bridging
      */
-    void add_cycle(std::span<const SignedIndex> cycle, bool is_regular = true)
+    bool is_segment_bridging(Index segid) const
     {
-        std::copy(cycle.begin(), cycle.end(), std::back_inserter(m_cycles));
-        m_cycle_start_indices.push_back(m_cycles.size());
-        assert(cycle_is_valid(get_num_cycles() - 1));
-        assert(cycle_is_simple(get_num_cycles() - 1));
-        m_cycle_is_regular.push_back(is_regular);
+        if (segid >= m_segment_is_bridging.size()) return false;
+        return m_segment_is_bridging[segid];
     }
 
     /**
@@ -164,14 +160,36 @@ public:
      *
      * @param cycle Span of segment signed indices that form the cycle
      * @param is_regular True if the cycle is regular, false otherwise
+     * @param ori_label Orientation label: 0 (non-regular), 1 (upward), -1 (downward)
      */
-    void add_cycle(std::initializer_list<SignedIndex> cycle, bool is_regular = true)
+    void add_cycle(std::span<const SignedIndex> cycle, bool is_regular = true, int8_t ori_label = 0)
     {
         std::copy(cycle.begin(), cycle.end(), std::back_inserter(m_cycles));
         m_cycle_start_indices.push_back(m_cycles.size());
         assert(cycle_is_valid(get_num_cycles() - 1));
         assert(cycle_is_simple(get_num_cycles() - 1));
         m_cycle_is_regular.push_back(is_regular);
+        m_cycle_label.push_back(ori_label);
+    }
+
+    /**
+     * @brief Adds a new cycle to the contour
+     *
+     * A cycle is a closed loop of segments. Each segment in the cycle can be oriented
+     * either in its original direction or reversed.
+     *
+     * @param cycle Span of segment signed indices that form the cycle
+     * @param is_regular True if the cycle is regular, false otherwise
+     * @param ori_label Orientation label: 0 (non-regular), 1 (upward), -1 (downward)
+     */
+    void add_cycle(std::initializer_list<SignedIndex> cycle, bool is_regular = true, int8_t ori_label = 0)
+    {
+        std::copy(cycle.begin(), cycle.end(), std::back_inserter(m_cycles));
+        m_cycle_start_indices.push_back(m_cycles.size());
+        assert(cycle_is_valid(get_num_cycles() - 1));
+        assert(cycle_is_simple(get_num_cycles() - 1));
+        m_cycle_is_regular.push_back(is_regular);
+        m_cycle_label.push_back(ori_label);
     }
 
     /**
@@ -216,6 +234,28 @@ public:
      * @return std::vector<bool> A vector indicating whether each cycle is regular
      */
     const std::vector<bool>& get_cycle_is_regular() const { return m_cycle_is_regular; }
+
+    /**
+     * @brief Check the orientation label of a cycle
+     *
+     * @param cid The index of the cycle to check
+     *
+     * @return int8_t 0 (non-regular), 1 (upward), -1 (downward)
+     */
+    int8_t get_cycle_label(Index cid) const
+    {
+        if (cid >= m_cycle_label.size()) {
+            throw std::out_of_range("Cycle ID out of range");
+        }
+        return m_cycle_label[cid];
+    }
+
+    /**
+     * @brief Retrieves the orientation labels of all cycles in the contour
+     *
+     * @return const std::vector<int8_t>& A vector of labels for each cycle
+     */
+    const std::vector<int8_t>& get_cycle_labels() const { return m_cycle_label; }
 
     /**
      * @brief Retrieves the number of cycles in the contour
@@ -523,6 +563,15 @@ private:
     std::vector<Index> m_segments;
 
     /**
+     * @brief Per-segment flag indicating whether the segment bridges the periodic time boundary.
+     *
+     * In cyclic mode, some segments connect vertices on opposite sides of the t=0/t=1 boundary.
+     * For these segments, the short periodic path (through the boundary) is the correct traversal
+     * direction, not the long chord in [0, 1].
+     */
+    std::vector<bool> m_segment_is_bridging;
+
+    /**
      * @brief Contour cycles.
      *
      * Each cycle is a chain of segments that form a closed loop.
@@ -530,6 +579,7 @@ private:
     std::vector<SignedIndex> m_cycles;
     std::vector<Index> m_cycle_start_indices = {0};
     std::vector<bool> m_cycle_is_regular;
+    std::vector<int8_t> m_cycle_label; ///< Orientation label per cycle: 0 (non-regular), 1 (upward), -1 (downward)
 
     /**
      * @brief Contour polyhedra.

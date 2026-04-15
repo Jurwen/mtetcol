@@ -137,7 +137,8 @@ Contour<4> SimplicialColumn<4>::extract_contour(Scalar value, bool cyclic) const
          contour_segment_on_edges,
          contour_segment_on_edges_indices,
          edge_is_simple,
-         edge_shift] =
+         edge_shift,
+         segment_is_bridging] =
             extract_contour_segments(
                 contour_times,
                 contour_time_indices,
@@ -195,7 +196,8 @@ Contour<4> SimplicialColumn<4>::extract_contour(Scalar value, bool cyclic) const
     }
 
     for (size_t i = 0; i < num_segments; i++) {
-        contour.add_segment(contour_segments[i * 2], contour_segments[i * 2 + 1]);
+        contour.add_segment(contour_segments[i * 2], contour_segments[i * 2 + 1],
+            segment_is_bridging[i]);
     }
 
     for (size_t i = 0; i < num_cycles; i++) {
@@ -253,7 +255,8 @@ Contour<3> SimplicialColumn<3>::extract_contour(Scalar value, bool cyclic) const
          contour_segment_on_edges,
          contour_segment_on_edges_indices,
          edge_is_simple,
-         edge_shift] =
+         edge_shift,
+         segment_is_bridging] =
             extract_contour_segments(
                 contour_times,
                 contour_time_indices,
@@ -298,7 +301,8 @@ Contour<3> SimplicialColumn<3>::extract_contour(Scalar value, bool cyclic) const
     }
 
     for (size_t i = 0; i < num_segments; i++) {
-        contour.add_segment(contour_segments[i * 2], contour_segments[i * 2 + 1]);
+        contour.add_segment(contour_segments[i * 2], contour_segments[i * 2 + 1],
+            segment_is_bridging[i]);
     }
 
     for (size_t i = 0; i < num_cycles; i++) {

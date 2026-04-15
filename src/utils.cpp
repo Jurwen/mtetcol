@@ -184,7 +184,8 @@ std::tuple<
     std::vector<SignedIndex>,
     std::vector<Index>,
     std::vector<bool>,
-    std::vector<int8_t>>
+    std::vector<int8_t>,
+    std::vector<bool>>
 extract_contour_segments(
     const std::vector<Scalar>& contour_times,
     const std::vector<size_t>& contour_time_indices,
@@ -200,6 +201,7 @@ extract_contour_segments(
     std::vector<Index> segment_on_edges_indices;
     std::vector<bool> is_simple(num_edges, true);
     std::vector<int8_t> shift(num_edges, 0);
+    std::vector<bool> segment_is_bridging;
     segments.reserve(contour_times.size() * 2);
     segment_on_edges.reserve(contour_times.size()); // Just a guess
     segment_on_edges_indices.reserve(num_edges + 1);
@@ -306,6 +308,7 @@ extract_contour_segments(
         auto add_segment = [&](Index v0, Index v1) -> Index {
             segments.push_back(v0);
             segments.push_back(v1);
+            segment_is_bridging.push_back(false);
             return static_cast<Index>(segments.size() / 2 - 1);
         };
 
@@ -342,6 +345,13 @@ extract_contour_segments(
             assert(segments[seg_id * 2] == (seg_ori ? p0: p1));
             assert(segments[seg_id * 2 + 1] == (seg_ori ? p1: p0));
 
+            // Mark the wrapping segment on shifted edges as bridging.
+            // When shift != 0, the last pair (si == num_segments - 1) wraps around
+            // the periodic time boundary: lid1 index wraps to 0.
+            if (shift[ei] != 0 && si == num_segments - 1) {
+                segment_is_bridging[seg_id] = true;
+            }
+
             // Compute segment orientation
             // Pair local indices up based on even/odd parity.
             if ((lid0.vertex_index == v0 && (lid0.time_index + offset_v0) % 2 == parity) ||
@@ -363,6 +373,7 @@ extract_contour_segments(
         std::move(segment_on_edges_indices),
         std::move(is_simple),
         std::move(shift),
+        std::move(segment_is_bridging),
     };
 }
 

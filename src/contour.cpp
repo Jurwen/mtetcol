@@ -487,6 +487,23 @@ std::tuple<std::vector<Index>, std::vector<Index>, Index> compute_zero_crossing_
             const Scalar val1 = function_values[v1];
             auto pos0 = contour.get_vertex(v0);
             auto pos1 = contour.get_vertex(v1);
+
+            // Compute displacement vector along the segment.
+            // For bridging segments (crossing the periodic time boundary),
+            // the time component must use the short periodic path.
+            std::array<Scalar, dim> delta;
+            for (int d = 0; d < dim; d++) {
+                delta[d] = pos1[d] - pos0[d];
+            }
+            bool bridging = contour.is_segment_bridging(i);
+            if (bridging) {
+                constexpr int time_dim = dim - 1;
+                if (delta[time_dim] > 0)
+                    delta[time_dim] -= Scalar(1);
+                else
+                    delta[time_dim] += Scalar(1);
+            }
+
             Scalar t;
 
             if (has_gradients) {
@@ -497,15 +514,15 @@ std::tuple<std::vector<Index>, std::vector<Index>, Index> compute_zero_crossing_
                 // since the interval is scaled to (0,1), we don't normalize by dividing by the
                 // length of p0p1
                 if constexpr (dim == 3) {
-                    g0 = grad0[0] * (pos1[0] - pos0[0]) + grad0[1] * (pos1[1] - pos0[1]) +
-                         grad0[2] * (pos1[2] - pos0[2]);
-                    g1 = grad1[0] * (pos1[0] - pos0[0]) + grad1[1] * (pos1[1] - pos0[1]) +
-                         grad1[2] * (pos1[2] - pos0[2]);
+                    g0 = grad0[0] * delta[0] + grad0[1] * delta[1] +
+                         grad0[2] * delta[2];
+                    g1 = grad1[0] * delta[0] + grad1[1] * delta[1] +
+                         grad1[2] * delta[2];
                 } else if constexpr (dim == 4) {
-                    g0 = grad0[0] * (pos1[0] - pos0[0]) + grad0[1] * (pos1[1] - pos0[1]) +
-                         grad0[2] * (pos1[2] - pos0[2]) + grad0[3] * (pos1[3] - pos0[3]);
-                    g1 = grad1[0] * (pos1[0] - pos0[0]) + grad1[1] * (pos1[1] - pos0[1]) +
-                         grad1[2] * (pos1[2] - pos0[2]) + grad1[3] * (pos1[3] - pos0[3]);
+                    g0 = grad0[0] * delta[0] + grad0[1] * delta[1] +
+                         grad0[2] * delta[2] + grad0[3] * delta[3];
+                    g1 = grad1[0] * delta[0] + grad1[1] * delta[1] +
+                         grad1[2] * delta[2] + grad1[3] * delta[3];
                 }
                 t = get_cubic_root(val0, val1, g0, g1);
             } else {
@@ -515,7 +532,12 @@ std::tuple<std::vector<Index>, std::vector<Index>, Index> compute_zero_crossing_
             // Compute the position
             std::array<Scalar, dim> position;
             for (int d = 0; d < dim; d++) {
-                position[d] = pos0[d] + t * (pos1[d] - pos0[d]);
+                position[d] = pos0[d] + t * delta[d];
+            }
+            if (bridging) {
+                constexpr int time_dim = dim - 1;
+                if (position[time_dim] < 0) position[time_dim] += Scalar(1);
+                else if (position[time_dim] > 1) position[time_dim] -= Scalar(1);
             }
             result.add_vertex(position);
 
@@ -686,6 +708,27 @@ void map_cycle_regularity(
     std::swap(cycle_is_regular, updated_cycle_is_regular);
 }
 
+void map_cycle_labels(
+    const std::vector<Index>& cycle_to_triangle_map,
+    std::vector<int8_t>& cycle_labels)
+{
+    std::vector<int8_t> updated_labels;
+    updated_labels.reserve(cycle_to_triangle_map.back());
+
+    size_t num_old_cycles = cycle_to_triangle_map.size() - 1;
+    assert(num_old_cycles == cycle_labels.size());
+
+    for (size_t i = 0; i < num_old_cycles; i++) {
+        Index triangle_start = cycle_to_triangle_map[i];
+        Index triangle_end = cycle_to_triangle_map[i + 1];
+        updated_labels.insert(
+            updated_labels.end(),
+            triangle_end - triangle_start,
+            cycle_labels[i]);
+    }
+    std::swap(cycle_labels, updated_labels);
+}
+
 template <int dim>
 Contour<dim> remap_vertices(
     const Contour<dim>& input,
@@ -721,7 +764,7 @@ Contour<dim> remap_vertices(
             // degenerate segment after snapping, skip
             continue;
         } else {
-            result.add_segment(v0_new, v1_new);
+            result.add_segment(v0_new, v1_new, input.is_segment_bridging(sid));
             segment_map[sid] = result.get_num_segments() - 1;
         }
     }
@@ -756,10 +799,12 @@ Contour<dim> remap_vertices(
                 std::span<const SignedIndex>(new_cycle.data(), new_cycle.size()),
                 get_segment);
             // Add all subcycles and track their indices
+            int8_t ori_label = input.get_cycle_labels().empty() ? 0 : input.get_cycle_label(cid);
             for (const auto& subcycle : subcycles) {
                 result.add_cycle(
                     std::span<const SignedIndex>(subcycle.data(), subcycle.size()),
-                    input.is_cycle_regular(cid));
+                    input.is_cycle_regular(cid),
+                    ori_label);
                 Index new_cid = result.get_num_cycles() - 1;
                 cycle_map[cid].push_back(new_cid);
             }
@@ -804,8 +849,11 @@ void Contour<3>::triangulate_cycles(bool optimal_triangulation)
         m_cycle_start_indices,
         optimal_triangulation);
 
-    // Update the cycle_is_regular vector
+    // Update the cycle_is_regular vector and cycle labels
     map_cycle_regularity(cycle_to_triangle_map, m_cycle_is_regular);
+    if (!m_cycle_label.empty()) {
+        map_cycle_labels(cycle_to_triangle_map, m_cycle_label);
+    }
 
 #ifndef NDEBUG
     check_all_segments();
@@ -830,8 +878,11 @@ void Contour<4>::triangulate_cycles(bool optimal_triangulation)
         m_cycle_start_indices,
         optimal_triangulation);
 
-    // Update the cycle_is_regular vector
+    // Update the cycle_is_regular vector and cycle labels
     map_cycle_regularity(cycle_to_triangle_map, m_cycle_is_regular);
+    if (!m_cycle_label.empty()) {
+        map_cycle_labels(cycle_to_triangle_map, m_cycle_label);
+    }
 
 #ifndef NDEBUG
     check_all_cycles();
@@ -923,9 +974,110 @@ Contour<4> Contour<4>::isocontour(
     std::vector<Index> zero_crossing_segment_indices =
         compute_zero_crossing_segments(*this, function_values, zero_crossing_vertices, result);
 
+    // Helper: compute orientation label for a polyhedron.
+    // Projects the polyhedron's 4 vertices to 3D (dropping t) and checks
+    // the signed volume of the projected tetrahedron.
+    // Returns +1 (upward), -1 (downward), or 0 (non-regular / degenerate).
+    //
+    // Shared visited-flag vector, allocated once and reset per polyhedron.
+    std::vector<Index> vert_ind_tf(get_num_vertices(), 0);
+    std::vector<Index> vert_id;
+    auto compute_polyhedron_label = [&](size_t poly_id) -> int8_t {
+        if (!m_polyhedron_is_regular[poly_id]) return 0;
+
+        // Collect the unique vertices of this polyhedron
+        vert_id.clear();
+        auto poly = get_polyhedron(poly_id);
+        for (auto ci : poly) {
+            auto cycle = get_cycle(index(ci));
+            for (auto si : cycle) {
+                Index seg_id = index(si);
+                auto seg = get_segment(seg_id);
+                Index v0 = seg[0];
+                Index v1 = seg[1];
+                if (!vert_ind_tf[v0]) {
+                    vert_ind_tf[v0] = true;
+                    vert_id.push_back(v0);
+                }
+                if (!vert_ind_tf[v1]) {
+                    vert_ind_tf[v1] = true;
+                    vert_id.push_back(v1);
+                }
+            }
+        }
+        // Reset only the entries we touched
+        for (auto v : vert_id) {
+            vert_ind_tf[v] = 0;
+        }
+
+        // Need exactly 4 vertices for a tetrahedral polyhedron
+        if (vert_id.size() != 4) {
+            throw std::runtime_error("Inconsistent vertices' number within regular polyhedra!");
+        }
+
+        // Get the first face's 3 vertices in the polyhedron's oriented order.
+        // The sign of the cycle within the polyhedron (cycle_ori) combined with
+        // the sign of each segment within the cycle (seg_ori) determines the
+        // effective vertex traversal direction.
+        auto first_ci = poly[0];
+        auto first_cycle = get_cycle(index(first_ci));
+        bool cycle_ori = orientation(first_ci);
+
+        std::array<Index, 3> face_verts;
+        size_t idx = 0;
+        for (auto si : first_cycle) {
+            if (idx >= 3) break;
+            bool seg_ori = orientation(si);
+            auto seg = get_segment(index(si));
+            // When cycle_ori matches seg_ori, traverse forward (seg[0]);
+            // otherwise traverse backward (seg[1]).
+            face_verts[idx++] = seg[(seg_ori == cycle_ori) ? 0 : 1];
+        }
+        if (idx < 3) return 0;
+
+        // Find the 4th vertex (not on the first face)
+        Index v3 = invalid_index;
+        for (auto v : vert_id) {
+            if (v != face_verts[0] && v != face_verts[1] && v != face_verts[2]) {
+                v3 = v;
+                break;
+            }
+        }
+        if (v3 == invalid_index) return 0;
+
+        // Project to 3D (xyz only, drop t) and compute signed volume.
+        // face_verts[0..2] are in the polyhedron's oriented order, so the
+        // sign of the determinant is consistent with the polyhedron orientation.
+        auto p0 = get_vertex(face_verts[0]);
+        auto p1 = get_vertex(face_verts[1]);
+        auto p2 = get_vertex(face_verts[2]);
+        auto p3 = get_vertex(v3);
+
+        Scalar e1x = p1[0] - p0[0], e1y = p1[1] - p0[1], e1z = p1[2] - p0[2];
+        Scalar e2x = p2[0] - p0[0], e2y = p2[1] - p0[1], e2z = p2[2] - p0[2];
+        Scalar e3x = p3[0] - p0[0], e3y = p3[1] - p0[1], e3z = p3[2] - p0[2];
+
+        Scalar det = e1x * (e2y * e3z - e2z * e3y)
+                   - e1y * (e2x * e3z - e2z * e3x)
+                   + e1z * (e2x * e3y - e2y * e3x);
+
+        // When cycle_ori is false, the code above produces a cyclic permutation
+        // of the natural (un-reversed) vertex order, which has the SAME winding
+        // as the original cycle. But the polyhedron uses this cycle reversed,
+        // so the actual outward face winding is the opposite. Negate the
+        // determinant to correct for this.
+        if (!cycle_ori) det = -det;
+
+        if (det > 0) return -1;
+        if (det < 0) return 1;
+        return 0;
+    };
+
     size_t num_polyhedra = get_num_polyhedra();
     NonDisjointCycles cycles(result.m_segments);
     for (size_t i = 0; i < num_polyhedra; i++) {
+        auto ori_label = compute_polyhedron_label(i);
+
         cycles.clear();
         auto polyhedron = get_polyhedron(i);
         for (auto cid : polyhedron) {
@@ -942,6 +1094,7 @@ Contour<4> Contour<4>::isocontour(
 
         for (size_t j = num_existing_cycles; j < result.m_cycle_start_indices.size(); j++) {
             result.m_cycle_is_regular.push_back(m_polyhedron_is_regular[i]);
+            result.m_cycle_label.push_back(ori_label);
         }
     }
 
